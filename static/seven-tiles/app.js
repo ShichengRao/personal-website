@@ -386,7 +386,8 @@
     draftChanged();
     render();
   }
-  function recall() { pending = []; sel = -1; draftChanged(); render(); }
+  // Recall starts the layout over: the cursor goes too, so the next square clicked reads across again.
+  function recall() { pending = []; sel = -1; cursor = null; draftChanged(); render(); }
   // Backspace: the tile under the cursor, else the nearest one behind it along
   // the current direction, else the last one placed.
   function backspace() {
@@ -1679,8 +1680,18 @@
     const last = k - 1;
     if (phase === 'lobby') { if (was !== 'lobby' && free) showLobby(); else updateLobby(); }
     else if (phase === 'over') {
-      if (was !== 'over') { G.cardShown = last; if (free) showRoomOver(); }
-      else if ($('sm-room-over') && $('sm-room-over').dataset.sig !== overSig()) showRoomOver();   // late rounds fill in
+      const card = $('sm-room-card');
+      if (was !== 'over') {
+        // straight from playing the last round: its card first, and the results from its button
+        const fresh = (was === 'play' || was === 'wait' || was === 'reveal') && G.me !== null && last >= joinedAt() && last > G.cardShown;
+        G.cardShown = last;
+        if (free) { if (fresh) showRoundCard(last, true); else showRoomOver(); }
+      }
+      else if ($('sm-room-over')) { if ($('sm-room-over').dataset.sig !== overSig()) showRoomOver(); }   // late rounds fill in
+      else if (card && card.dataset.k) {
+        if (card.dataset.sig !== roundSig(+card.dataset.k)) showRoundCard(+card.dataset.k, card.dataset.live === '1');
+        else updateRoundCard();
+      }
     }
     else if (G.me !== null && last >= joinedAt() && last > G.cardShown && phase !== 'wait' && phase !== 'play') {
       if (free) { G.cardShown = last; showRoundCard(last, true); }
@@ -1738,13 +1749,14 @@
     flush();
   }
   // Finish round, or time up: the better of the saved play and a legal one on the board stands.
-  function finishRound(timeUp) {
+  function finishRound(timeUp, sure) {
     if (G.phase !== 'play' || !G.cur || G.me === null) return;
+    if ($('sm-end-ask')) closeOverlay();
     if (drag) endDrag(drag);
     const k = G.cur.k, draft = pending.length ? draftMove() : null, res = draft ? C.checkPlay(G.state.board, G.state.rack, draft, dict) : null;
     const better = res && res.ok && (!G.cur.move || res.score > G.cur.score);
     const move = better ? draft : G.cur.move;
-    if (!timeUp && !move && !window.confirm('End this round without a play?')) return;
+    if (!timeUp && !move && !sure) { askEndRound(draft ? previewDraft(G.state).text : ''); return; }
     G.mine[k] = { play: move ? C.pack(G.words, move) : null, done: true, sent: false };
     G.cur = null;
     resetTurnUi();
@@ -1752,6 +1764,13 @@
     persistRoom();
     settle();
     flush();
+  }
+  // Asked on the page: a round ended with nothing that counts scores nothing, and why says what is wrong with the tiles laid out.
+  function askEndRound(why) {
+    openOverlay('<div id="sm-end-ask" hidden></div><h2>End this round without a play?</h2>' + (why ? '<p>' + esc(sentence(why)) + '</p>' : '') +
+      '<div class="sm-row" style="justify-content:center;margin-top:12px"><button id="sm-end-ask-no">Back to the board</button><button class="primary" id="sm-end-ask-yes">End the round</button></div>');
+    $('sm-end-ask-no').addEventListener('click', closeOverlay);
+    $('sm-end-ask-yes').addEventListener('click', () => { closeOverlay(); finishRound(false, true); });
   }
   // Behind the room: the rounds in between score nothing, and you join the room's round.
   function skipAhead() {
